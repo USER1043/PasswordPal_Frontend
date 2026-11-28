@@ -32,6 +32,8 @@ async function getDeviceIdentityHeaders(): Promise<{ userAgent: string; deviceId
 
 /** Wipe encryption keys from Rust memory */
 export const wipe_sensitive_data = async () => {
+  // Lets in-memory caches tied to the unlocked vault (e.g. breach results) clear themselves
+  window.dispatchEvent(new Event("vault-locked"));
   try {
     await invoke("lock_vault");
   } catch (error) {

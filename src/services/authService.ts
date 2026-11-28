@@ -354,7 +354,8 @@ export const authService = {
         // (e.g. setPassword("") in LoginPage, SettingsPage, etc.)
         clearAllSensitiveState();
 
-        // 3. Lock memory in Rust
+        // 3. Lock memory in Rust (and clear in-memory caches such as breach results)
+        window.dispatchEvent(new Event("vault-locked"));
         try {
             await invoke("lock_vault");
         } catch (err) {
