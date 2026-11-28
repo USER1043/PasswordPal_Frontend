@@ -56,9 +56,13 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
     const [breachProgress, setBreachProgress] = useState(0);
     const { error: notifyError, success: notifySuccess, warning: notifyWarning } = useNotification();
     const [isOffline, setIsOffline] = useState(false);
-    // Breach results by record id, kept across re-analysis. Only applied while the
-    // password is still the one that was checked.
-    const breachResults = useRef(new Map<string, { password: string; breached: boolean; count: number }>());
+    // One breach check at a time (auto or manual); stops the loop when the page closes
+    const checkingRef = useRef(false);
+    const mountedRef = useRef(true);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
 
     const analyzeVault = useCallback((items: DecryptedVaultRecord[]): PasswordAnalysis[] => {
         // Count password occurrences for reuse detection
@@ -89,16 +93,81 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
                 strengthScore: score,
                 isReused,
                 isOld,
-                ...(() => {
-                    const r = breachResults.current.get(item.id);
-                    return r && r.password === pwd
-                        ? { breached: r.breached, breachCount: r.count }
-                        : { breached: false, breachCount: 0 };
-                })(),
+                breached: false,
+                breachCount: 0,
                 updatedAt: new Date().toISOString(),
             };
         });
     }, []);
+
+    // Analyse, then fill in breach results already known for each password
+    // (from an earlier check here or from the add/edit dialog)
+    const showAnalysis = useCallback(async (items: DecryptedVaultRecord[]) => {
+        const analyzed = analyzeVault(items);
+        const withBreach = await Promise.all(analyzed.map(async (a, i) => {
+            const pwd = items[i].entry?.password;
+            const hit = pwd ? await breachService.getCachedBreach(pwd) : null;
+            return hit ? { ...a, breached: hit.breached, breachCount: hit.count } : a;
+        }));
+        if (mountedRef.current) setAnalyses(withBreach);
+        return withBreach;
+    }, [analyzeVault]);
+
+    /**
+     * Checks passwords against HIBP. With force=false only passwords without a
+     * fresh cached result are checked. Returns null if a check was already running.
+     */
+    const checkBreaches = useCallback(async (items: DecryptedVaultRecord[], force: boolean) => {
+        // Claim the flag before any await, so two calls started together can't both run
+        if (checkingRef.current) return null;
+        checkingRef.current = true;
+
+        let failCount = 0;
+        const toCheck: string[] = [];
+        try {
+            for (const item of items) {
+                const pwd = item.entry?.password;
+                if (!pwd || toCheck.includes(pwd)) continue;
+                if (force || !(await breachService.getCachedBreach(pwd))) toCheck.push(pwd);
+            }
+            if (toCheck.length === 0) {
+                return { checked: 0, failCount: 0 };
+            }
+
+            setBreachChecking(true);
+            setBreachProgress(0);
+            for (let i = 0; i < toCheck.length && mountedRef.current; i++) {
+                try {
+                    await breachService.checkPasswordBreachStrict(toCheck[i], { force });
+                } catch {
+                    failCount++;
+                }
+                setBreachProgress(Math.round(((i + 1) / toCheck.length) * 100));
+                // Small delay to avoid rate limiting
+                await new Promise((r) => setTimeout(r, 200));
+            }
+        } finally {
+            checkingRef.current = false;
+            if (mountedRef.current) setBreachChecking(false);
+        }
+        return { checked: toCheck.length, failCount };
+    }, []);
+
+    // Runs on open and after each sync: checks only new, changed or stale passwords.
+    // Quiet unless it finds something.
+    const autoCheckBreaches = useCallback(async (items: DecryptedVaultRecord[]) => {
+        if (!(await isServerReachable())) return;
+        const before = (await showAnalysis(items)).filter((a) => a.breached).length;
+        const res = await checkBreaches(items, false);
+        if (!res || res.checked === 0 || !mountedRef.current) return;
+        const after = (await showAnalysis(items)).filter((a) => a.breached).length;
+        if (res.failCount > 0) {
+            console.warn(`Automatic breach check: ${res.failCount} password(s) could not be checked.`);
+        }
+        if (after > before) {
+            notifyError(`${after - before} password(s) found in known data breaches.`);
+        }
+    }, [showAnalysis, checkBreaches, notifyError]);
 
     const loadAndAnalyze = useCallback(async () => {
         setLoading(true);
@@ -108,9 +177,10 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
             
             // Analyse local data straight away; a background refresh fires 'vault-updated'
             const items = await vaultService.fetchVaultLocal();
-            setAnalyses(analyzeVault(items));
+            await showAnalysis(items);
             if (reachable) {
                 vaultService.refreshVaultFromServer().catch((e) => console.error("Background refresh failed:", e));
+                autoCheckBreaches(items).catch((e) => console.error("Automatic breach check failed:", e));
             }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } catch (err: any) {
@@ -124,7 +194,7 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
         } finally {
             setLoading(false);
         }
-    }, [analyzeVault, notifyError]);
+    }, [showAnalysis, autoCheckBreaches, notifyError]);
 
     useEffect(() => {
         loadAndAnalyze();
@@ -134,7 +204,9 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
     useEffect(() => {
         const reanalyze = async () => {
             const items = await vaultService.fetchVaultLocal();
-            setAnalyses(analyzeVault(items));
+            // Keeps known breach results; checks entries that are new or changed
+            await autoCheckBreaches(items);
+            await showAnalysis(items);
         };
         window.addEventListener("sync-complete", reanalyze);
         window.addEventListener("vault-updated", reanalyze);
@@ -142,53 +214,32 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
             window.removeEventListener("sync-complete", reanalyze);
             window.removeEventListener("vault-updated", reanalyze);
         };
-    }, [analyzeVault]);
+    }, [showAnalysis, autoCheckBreaches]);
 
+    // "Re-check now": checks every password again, ignoring cached results
     const runBreachCheck = async () => {
-        setBreachChecking(true);
-        setBreachProgress(0);
-
-        let items: Awaited<ReturnType<typeof vaultService.fetchVaultLocal>>;
+        let items: DecryptedVaultRecord[];
         try {
             items = await vaultService.fetchVaultLocal();
         } catch {
             notifyError("Failed to load vault for breach check.");
-            setBreachChecking(false);
             return;
         }
 
         if (items.length === 0) {
             notifyWarning("No passwords in vault to check.");
-            setBreachChecking(false);
             return;
         }
 
-        let failCount = 0;
+        const res = await checkBreaches(items, true);
+        if (!res) return; // a check is already running; its results will show
+        const updated = await showAnalysis(items);
 
-        for (let i = 0; i < items.length; i++) {
-            try {
-                const pwd = items[i].entry?.password;
-                if (!pwd) continue;
-
-                const result = await breachService.checkPasswordBreach(pwd);
-                breachResults.current.set(items[i].id, { password: pwd, breached: result.breached, count: result.count });
-            } catch {
-                failCount++;
-            }
-            setBreachProgress(Math.round(((i + 1) / items.length) * 100));
-            // Small delay to avoid rate limiting
-            await new Promise((r) => setTimeout(r, 200));
-        }
-
-        const updated = analyzeVault(items);
-        setAnalyses(updated);
-        setBreachChecking(false);
-
-        const newlyBreached = updated.filter((a) => a.breached).length;
-        if (failCount > 0) {
-            notifyWarning(`Breach check completed - ${failCount} password(s) could not be checked (network error).`);
-        } else if (newlyBreached > 0) {
-            notifyError(`Breach check complete - ${newlyBreached} password(s) found in known data breaches!`);
+        const breachedCount = updated.filter((a) => a.breached).length;
+        if (res.failCount > 0) {
+            notifyWarning(`Breach check completed - ${res.failCount} password(s) could not be checked (network error).`);
+        } else if (breachedCount > 0) {
+            notifyError(`Breach check complete - ${breachedCount} password(s) found in known data breaches!`);
         } else {
             notifySuccess("Breach check complete - none of your passwords were found in known data breaches.");
         }
@@ -304,7 +355,7 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
                                 <Lock className="w-5 h-5 text-purple-400" />
                                 <div>
                                     <p className="text-white font-medium">Dark Web Breach Check</p>
-                                    <p className="text-slate-400 text-sm">Check your passwords against known data breaches (HIBP k-Anonymity)</p>
+                                    <p className="text-slate-400 text-sm">Checked automatically against known data breaches (HIBP k-Anonymity). Results are reused for 24 hours.</p>
                                 </div>
                             </div>
                             <button onClick={runBreachCheck} disabled={breachChecking}
@@ -312,7 +363,7 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
                                 {breachChecking ? (
                                     <><Loader2 className="w-4 h-4 animate-spin" /> Checking {breachProgress}%</>
                                 ) : (
-                                    <><Shield className="w-4 h-4" /> Run Breach Check</>
+                                    <><Shield className="w-4 h-4" /> Re-check now</>
                                 )}
                             </button>
                         </div>
