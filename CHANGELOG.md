@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.0](https://github.com/USER1043/PasswordPal_Frontend/compare/passwordpal-v0.6.0...passwordpal-v0.7.0) (2026-11-28)
+
+
+### Features
+
+* **devices:** say what signing out and blocking do, and point to what keeps people out ([8ff27e8](https://github.com/USER1043/PasswordPal_Frontend/commit/8ff27e89bf3cce536cfd14d61f7a60aaedf01753))
+* **devices:** sign-out only, and point to what keeps people out ([09217ce](https://github.com/USER1043/PasswordPal_Frontend/commit/09217ce463d4614f500616d08f70e3034259e783))
+* **login:** add a 'trust this device' option to the two-factor step ([9fa948f](https://github.com/USER1043/PasswordPal_Frontend/commit/9fa948f8ada869c4a50896e2d0031f7bd62efcdc))
+* **login:** explain a reused two-factor code ([5590e3a](https://github.com/USER1043/PasswordPal_Frontend/commit/5590e3a52cd918534811aca9ee59c5c27c44694b))
+* **login:** say that the two-factor step expires after 5 minutes ([818e7a4](https://github.com/USER1043/PasswordPal_Frontend/commit/818e7a40113be98cf62d9a59b3625c2a9bf03ebe))
+* **login:** two-factor step improvements (trust this device, timeout message, clearer errors) ([dc80712](https://github.com/USER1043/PasswordPal_Frontend/commit/dc80712aa179a050a866abf75670580136381d49))
+* **security:** check passwords for breaches automatically ([901401b](https://github.com/USER1043/PasswordPal_Frontend/commit/901401b9f98345092ed87407e33932c606f9b856))
+* **security:** check passwords for breaches automatically ([c3827a2](https://github.com/USER1043/PasswordPal_Frontend/commit/c3827a25d4c0e01d1a55ee0ba788d5433e8e48ae))
+* **vault:** local-first vault reads and pull-then-push sync ([6c9e619](https://github.com/USER1043/PasswordPal_Frontend/commit/6c9e61918ffc33724ca9fd01237a75d97bbdfcd2))
+* **vault:** read the vault locally first and sync in the background ([da48ad7](https://github.com/USER1043/PasswordPal_Frontend/commit/da48ad72cc6823d9ab24fdba286c3b933bd42c4f))
+
 ## [0.6.0](https://github.com/USER1043/PasswordPal_Frontend/compare/passwordpal-v0.5.0...passwordpal-v0.6.0) (2026-10-04)
 
 
