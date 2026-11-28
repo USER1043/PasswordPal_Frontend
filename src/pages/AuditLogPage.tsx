@@ -21,6 +21,7 @@ interface AuditLog {
 
 interface DeviceEvent {
     id: string;
+    // "block" / "unblock" only appear in history from before device blocking was removed
     action: "revoke" | "block" | "unblock";
     target_device_name: string;
     actor_device_name: string;
@@ -28,7 +29,7 @@ interface DeviceEvent {
 }
 
 const DEVICE_EVENT_DISPLAY = {
-    revoke: { label: "Revoked", icon: LogOut, color: "text-amber-400", bg: "bg-amber-500/10" },
+    revoke: { label: "Signed out", icon: LogOut, color: "text-amber-400", bg: "bg-amber-500/10" },
     block: { label: "Blocked", icon: Ban, color: "text-red-400", bg: "bg-red-500/10" },
     unblock: { label: "Unblocked", icon: ShieldCheck, color: "text-emerald-400", bg: "bg-emerald-500/10" },
 } as const;
@@ -185,7 +186,7 @@ export default function AuditLogPage({ onNavigate: _onNavigate }: AuditLogPagePr
                 </div>
             )}
 
-            {/* Device Activity - revoke / block / unblock history */}
+            {/* Device Activity - sign-out history (plus older block / unblock entries) */}
             {deviceEvents.length > 0 && (
                 <div>
                     <h2 className="text-slate-300 text-sm font-semibold mb-2">Device Activity</h2>

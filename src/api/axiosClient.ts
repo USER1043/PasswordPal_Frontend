@@ -128,7 +128,7 @@ async function tauriFetchAdapter(url: string, options: FetchOptions = {}): Promi
           isRefreshing = true;
           try {
             const refreshResponse = await fetch(`${BASE_URL}/auth/refresh`, { method: "POST" });
-            // 401 = refresh token expired, or this device was revoked/blocked.
+            // 401 = refresh token expired, or this device was revoked.
             // Other failures (e.g. 503 offline) are not treated as a logout.
             if (refreshResponse.status === 401) {
               throw new Error("Session revoked");

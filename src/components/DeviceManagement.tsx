@@ -1,17 +1,15 @@
 // ============================================================================
 // src/components/DeviceManagement.tsx - Device Management Component
 // ============================================================================
-// Signing out or blocking a device acts on one installation of the app. Anyone
-// who knows the master password can install the app again and sign in, unless
-// two-factor is on. So after either action, and whenever two-factor is off,
-// this screen points to the steps that actually keep someone out.
+// Signing a device out ends that installation's session. Anyone who knows the
+// master password can sign in again (or reinstall and sign in), unless
+// two-factor is on. So after a sign-out, and whenever two-factor is off, this
+// screen points to the steps that actually keep someone out.
 import { useState, useEffect } from "react";
-import { Monitor, LogOut, AlertCircle, AlertTriangle, Loader2, Ban, KeyRound, ShieldCheck, X } from "lucide-react";
-import { getDevices, revokeDevice, blockDevice, unblockDevice, type Device } from "../services/deviceService";
+import { Monitor, LogOut, AlertCircle, AlertTriangle, Loader2, KeyRound, ShieldCheck, X } from "lucide-react";
+import { getDevices, revokeDevice, type Device } from "../services/deviceService";
 import * as totpService from "../services/totpService";
 import type { SecuritySection } from "../pages/SettingsPage";
-
-type DeviceAction = "revoke" | "block";
 
 interface DeviceManagementProps {
     /** Opens a section of the Settings > Security tab. */
@@ -22,11 +20,12 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
     const [devices, setDevices] = useState<Device[]>([]);
     const [loading, setLoading] = useState(true);
     const [pending, setPending] = useState<string | null>(null);
-    const [showConfirm, setShowConfirm] = useState<{ id: string; action: DeviceAction } | null>(null);
+    // Device whose sign-out is waiting for confirmation
+    const [confirmId, setConfirmId] = useState<string | null>(null);
     // null = unknown (status could not be loaded), so no 2FA warning is shown
     const [twoFactorOn, setTwoFactorOn] = useState<boolean | null>(null);
-    // Shown after a device was signed out or blocked
-    const [followUp, setFollowUp] = useState<{ deviceName: string; action: DeviceAction } | null>(null);
+    // Name of the device just signed out, for the follow-up panel
+    const [signedOut, setSignedOut] = useState<string | null>(null);
 
     useEffect(() => {
         loadDevices();
@@ -47,17 +46,15 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
         }
     };
 
-    const runDeviceAction = async (device: Device, action: DeviceAction | "unblock") => {
+    const signOutDevice = async (device: Device) => {
         setPending(device.id);
         try {
-            if (action === "revoke") await revokeDevice(device.id);
-            else if (action === "block") await blockDevice(device.id);
-            else await unblockDevice(device.id);
+            await revokeDevice(device.id);
             await loadDevices();
-            setShowConfirm(null);
-            if (action !== "unblock") setFollowUp({ deviceName: device.device_name, action });
+            setConfirmId(null);
+            setSignedOut(device.device_name);
         } catch (error) {
-            console.error(`Failed to ${action} device:`, error);
+            console.error("Failed to sign out device:", error);
         } finally {
             setPending(null);
         }
@@ -95,7 +92,7 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                 </p>
             </div>
 
-            {/* Two-factor off: signing out or blocking can't keep out someone who knows the password */}
+            {/* Two-factor off: signing devices out can't keep out someone who knows the password */}
             {twoFactorOn === false && (
                 <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4" role="alert">
                     <div className="flex items-start gap-3">
@@ -103,9 +100,9 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                         <div className="text-sm flex-1">
                             <p className="text-amber-400 font-semibold mb-1">Two-factor authentication is off</p>
                             <p className="text-amber-200/90 leading-relaxed">
-                                Anyone who knows your master password can install PasswordPal on a new device and sign in.
-                                Signing out or blocking devices here won't stop them. With two-factor on, every new device
-                                also needs a code from your authenticator app.
+                                Anyone who knows your master password can sign in, from a signed-out device or a new
+                                install. Signing devices out here won't stop them. With two-factor on, every device that
+                                signs in also needs a code from your authenticator app.
                             </p>
                             {onGoToSecuritySection && (
                                 <button
@@ -121,19 +118,19 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                 </div>
             )}
 
-            {/* After signing out or blocking: the steps that actually lock someone out */}
-            {followUp && (
+            {/* After a sign-out: the steps that actually lock someone out */}
+            {signedOut && (
                 <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-4" role="status">
                     <div className="flex items-start gap-3">
                         <ShieldCheck className="w-5 h-5 text-purple-400 flex-shrink-0 mt-0.5" />
                         <div className="text-sm flex-1">
                             <p className="text-purple-300 font-semibold mb-1">
-                                {followUp.deviceName} was {followUp.action === "block" ? "signed out and blocked" : "signed out"}
+                                {signedOut} was signed out
                             </p>
                             <p className="text-purple-200/90 leading-relaxed">
                                 If this device was lost, stolen or isn't yours, also change your master password
                                 {twoFactorOn === false ? " and turn on two-factor" : ""}. Otherwise whoever has it can
-                                reinstall PasswordPal and sign in again.
+                                sign in again.
                             </p>
                             {onGoToSecuritySection && (
                                 <div className="mt-3 flex flex-wrap gap-2">
@@ -157,7 +154,7 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                             )}
                         </div>
                         <button
-                            onClick={() => setFollowUp(null)}
+                            onClick={() => setSignedOut(null)}
                             className="text-purple-300/70 hover:text-purple-200"
                             aria-label="Dismiss"
                         >
@@ -169,7 +166,7 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
 
             <div className="space-y-3">
                 {devices.map((device) => {
-                    const confirming = showConfirm?.id === device.id ? showConfirm.action : null;
+                    const confirming = confirmId === device.id;
                     return (
                         <div
                             key={device.id}
@@ -190,11 +187,6 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                                                     Current Device
                                                 </span>
                                             )}
-                                            {device.is_blocked && (
-                                                <span className="bg-red-500/20 text-red-400 text-xs px-2 py-1 rounded-full">
-                                                    Blocked
-                                                </span>
-                                            )}
                                         </div>
                                         <p className="text-slate-400 text-sm mt-1">
                                             Last active: {formatDate(device.last_login)}
@@ -204,70 +196,45 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
 
                                 {!device.isCurrent && (
                                     <div>
-                                        {device.is_blocked ? (
-                                            <button
-                                                onClick={() => runDeviceAction(device, "unblock")}
-                                                disabled={pending === device.id}
-                                                className="text-slate-300 hover:text-white px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
-                                            >
-                                                {pending === device.id ? (
-                                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                                ) : (
-                                                    "Unblock"
-                                                )}
-                                            </button>
-                                        ) : confirming ? (
+                                        {confirming ? (
                                             <div className="flex items-center gap-2">
                                                 <button
-                                                    onClick={() => runDeviceAction(device, confirming)}
+                                                    onClick={() => signOutDevice(device)}
                                                     disabled={pending === device.id}
                                                     className="bg-red-600 hover:bg-red-700 disabled:bg-red-600/50 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all"
                                                 >
                                                     {pending === device.id ? (
                                                         <Loader2 className="w-4 h-4 animate-spin" />
-                                                    ) : confirming === "block" ? (
-                                                        "Confirm block"
                                                     ) : (
                                                         "Confirm sign out"
                                                     )}
                                                 </button>
                                                 <button
-                                                    onClick={() => setShowConfirm(null)}
+                                                    onClick={() => setConfirmId(null)}
                                                     className="text-slate-400 hover:text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
                                                 >
                                                     Cancel
                                                 </button>
                                             </div>
                                         ) : (
-                                            <div className="flex items-center gap-1">
-                                                <button
-                                                    onClick={() => setShowConfirm({ id: device.id, action: "revoke" })}
-                                                    className="text-red-400 hover:text-red-300 px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
-                                                    title="End this device's session. It can sign in again with your master password."
-                                                >
-                                                    <LogOut className="w-4 h-4" />
-                                                    Sign out
-                                                </button>
-                                                <button
-                                                    onClick={() => setShowConfirm({ id: device.id, action: "block" })}
-                                                    className="text-red-400 hover:text-red-300 px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
-                                                    title="Sign out and refuse sign-ins from this installation. A reinstall is a new installation."
-                                                >
-                                                    <Ban className="w-4 h-4" />
-                                                    Block this install
-                                                </button>
-                                            </div>
+                                            <button
+                                                onClick={() => setConfirmId(device.id)}
+                                                className="text-red-400 hover:text-red-300 px-4 py-2 rounded-lg transition-colors flex items-center gap-2"
+                                                title="End this device's session. It can sign in again with your master password."
+                                            >
+                                                <LogOut className="w-4 h-4" />
+                                                Sign out
+                                            </button>
                                         )}
                                     </div>
                                 )}
                             </div>
 
-                            {/* What the confirmed action does and doesn't do */}
+                            {/* What signing out does and doesn't do */}
                             {confirming && (
                                 <p className="mt-3 text-sm text-slate-400 leading-relaxed">
-                                    {confirming === "block"
-                                        ? "Signs this installation out and refuses its sign-ins. It doesn't stop someone who knows your master password from reinstalling PasswordPal and signing in. To keep them out, change your master password."
-                                        : "Ends this device's session. It can sign in again with your master password."}
+                                    Ends this device's session. Whoever has it can sign in again with your master password,
+                                    so if it isn't yours, change your master password too.
                                 </p>
                             )}
                         </div>
@@ -281,7 +248,7 @@ export default function DeviceManagement({ onGoToSecuritySection }: DeviceManage
                     <div className="text-sm">
                         <p className="text-blue-400 font-semibold mb-1">Security Tip</p>
                         <p className="text-blue-300/90 leading-relaxed">
-                            Sign out devices you no longer use. If you see one you don't recognise, block it, change your
+                            Sign out devices you no longer use. If you see one you don't recognise, sign it out, change your
                             master password and keep two-factor on: those are what stop someone who knows your password.
                         </p>
                     </div>

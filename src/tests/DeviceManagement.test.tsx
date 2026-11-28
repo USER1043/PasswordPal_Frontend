@@ -7,8 +7,6 @@ import * as totpService from '../services/totpService';
 vi.mock('../services/deviceService', () => ({
     getDevices: vi.fn(),
     revokeDevice: vi.fn().mockResolvedValue(undefined),
-    blockDevice: vi.fn().mockResolvedValue(undefined),
-    unblockDevice: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('../services/totpService', () => ({
@@ -17,8 +15,8 @@ vi.mock('../services/totpService', () => ({
 
 const now = new Date().toISOString();
 const devices = [
-    { id: 'd1', device_name: 'This laptop', last_login: now, isCurrent: true, is_blocked: false },
-    { id: 'd2', device_name: 'Old phone', last_login: now, isCurrent: false, is_blocked: false },
+    { id: 'd1', device_name: 'This laptop', last_login: now, isCurrent: true },
+    { id: 'd2', device_name: 'Old phone', last_login: now, isCurrent: false },
 ] as unknown as deviceService.Device[];
 
 const setup = async (twoFactorOn: boolean | 'error') => {
@@ -31,23 +29,29 @@ const setup = async (twoFactorOn: boolean | 'error') => {
     return onGoToSecuritySection;
 };
 
+const signOutOldPhone = async () => {
+    fireEvent.click(screen.getByText('Sign out'));
+    fireEvent.click(screen.getByText('Confirm sign out'));
+    await screen.findByText('Old phone was signed out');
+};
+
 describe('DeviceManagement', () => {
     beforeEach(() => {
         vi.clearAllMocks();
     });
 
-    it('labels the actions as "Sign out" and "Block this install"', async () => {
+    it('offers "Sign out" for other devices only, and no blocking', async () => {
         await setup(true);
-        expect(screen.getByText('Sign out')).toBeDefined();
-        expect(screen.getByText('Block this install')).toBeDefined();
+        expect(screen.getAllByText('Sign out')).toHaveLength(1);
+        expect(screen.queryByText(/block/i)).toBeNull();
         expect(screen.queryByText('Revoke')).toBeNull();
     });
 
-    it('explains before blocking that a reinstall is not stopped', async () => {
+    it('explains before signing out that the device can sign in again', async () => {
         await setup(true);
-        fireEvent.click(screen.getByText('Block this install'));
-        expect(screen.getByText(/doesn't stop someone who knows your master password from reinstalling/)).toBeDefined();
-        expect(screen.getByText('Confirm block')).toBeDefined();
+        fireEvent.click(screen.getByText('Sign out'));
+        expect(screen.getByText(/can sign in again with your master password/)).toBeDefined();
+        expect(screen.getByText('Confirm sign out')).toBeDefined();
     });
 
     it('warns when two-factor is off and links to it', async () => {
@@ -69,13 +73,12 @@ describe('DeviceManagement', () => {
         expect(screen.queryByText('Two-factor authentication is off')).toBeNull();
     });
 
-    it('after blocking, offers to change the master password', async () => {
+    it('after signing out, offers to change the master password', async () => {
         const go = await setup(true);
-        fireEvent.click(screen.getByText('Block this install'));
-        fireEvent.click(screen.getByText('Confirm block'));
+        await signOutOldPhone();
 
-        await screen.findByText('Old phone was signed out and blocked');
-        expect(deviceService.blockDevice).toHaveBeenCalledWith('d2');
+        expect(deviceService.revokeDevice).toHaveBeenCalledWith('d2');
+        expect(screen.queryByText('Turn on two-factor')).toBeNull();
         fireEvent.click(screen.getByText('Change master password'));
         expect(go).toHaveBeenCalledWith('change-password');
     });
@@ -83,11 +86,8 @@ describe('DeviceManagement', () => {
     it('after signing out with two-factor off, offers both steps', async () => {
         await setup(false);
         await screen.findByText('Two-factor authentication is off');
-        fireEvent.click(screen.getByText('Sign out'));
-        fireEvent.click(screen.getByText('Confirm sign out'));
+        await signOutOldPhone();
 
-        await screen.findByText('Old phone was signed out');
-        expect(deviceService.revokeDevice).toHaveBeenCalledWith('d2');
         expect(screen.getByText('Change master password')).toBeDefined();
         // one in the warning banner, one in the follow-up panel
         expect(screen.getAllByText('Turn on two-factor')).toHaveLength(2);
@@ -95,9 +95,7 @@ describe('DeviceManagement', () => {
 
     it('can dismiss the follow-up panel', async () => {
         await setup(true);
-        fireEvent.click(screen.getByText('Sign out'));
-        fireEvent.click(screen.getByText('Confirm sign out'));
-        await screen.findByText('Old phone was signed out');
+        await signOutOldPhone();
 
         fireEvent.click(screen.getByLabelText('Dismiss'));
         expect(screen.queryByText('Old phone was signed out')).toBeNull();

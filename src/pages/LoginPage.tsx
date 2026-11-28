@@ -47,12 +47,6 @@ function isMfaExpired(err: unknown): boolean {
   return (err as { response?: { data?: { code?: string } } }).response?.data?.code === "MFA_SESSION_EXPIRED";
 }
 
-const DEVICE_BLOCKED_MESSAGE = "This device has been blocked from this account.";
-
-function isDeviceBlocked(err: unknown): boolean {
-  return (err as { response?: { data?: { code?: string } } }).response?.data?.code === "DEVICE_BLOCKED";
-}
-
 export default function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -177,9 +171,7 @@ export default function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps
 
       // Handle Backend HTTP errors
       const status = (err as { response?: { status?: number } }).response?.status;
-      if (isDeviceBlocked(err)) {
-        notifyError(DEVICE_BLOCKED_MESSAGE);
-      } else if (status === 404 || status === 401) {
+      if (status === 404 || status === 401) {
         notifyError("Email or password incorrect");
       } else if (status === 429) {
         notifyError("Too many login attempts. Please wait.");
@@ -230,8 +222,6 @@ export default function LoginPage({ onNavigate, onLoginSuccess }: LoginPageProps
       if (isMfaExpired(err)) {
         // The server no longer accepts this step (the client timer can drift from it)
         returnToLogin(MFA_EXPIRED_MESSAGE);
-      } else if (isDeviceBlocked(err)) {
-        notifyError(DEVICE_BLOCKED_MESSAGE);
       } else if (isCodeReused(err)) {
         notifyError("That code was already used. Wait for the next code in your authenticator app and try again.");
       } else if (status === 429) {
