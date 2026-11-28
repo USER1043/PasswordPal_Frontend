@@ -21,9 +21,33 @@ interface SettingsPageProps {
     userEmail?: string;
 }
 
+export type SecuritySection = "two-factor" | "change-password";
+
+const SECURITY_SECTION_IDS: Record<SecuritySection, string> = {
+    "two-factor": "settings-two-factor",
+    "change-password": "settings-change-password",
+};
+
 export default function SettingsPage({ onNavigate, userEmail = "" }: SettingsPageProps) {
     const [activeTab, setActiveTab] = useState("security");
     const { success, error: notifyError } = useNotification();
+    // Section of the Security tab to scroll to after switching to it (from the Devices tab)
+    const [scrollTarget, setScrollTarget] = useState<SecuritySection | null>(null);
+
+    const goToSecuritySection = (section: SecuritySection) => {
+        setActiveTab("security");
+        setScrollTarget(section);
+    };
+
+    useEffect(() => {
+        if (activeTab !== "security" || !scrollTarget) return;
+        const id = SECURITY_SECTION_IDS[scrollTarget];
+        const frame = requestAnimationFrame(() =>
+            document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+        );
+        setScrollTarget(null);
+        return () => cancelAnimationFrame(frame);
+    }, [activeTab, scrollTarget]);
     const [isOffline, setIsOffline] = useState(false);
 
     useEffect(() => {
@@ -77,7 +101,7 @@ export default function SettingsPage({ onNavigate, userEmail = "" }: SettingsPag
 
             {/* Tab Content */}
             {activeTab === "security" && <SecurityTab notifyError={notifyError} success={success} userEmail={userEmail} />}
-            {activeTab === "devices" && <DeviceManagement />}
+            {activeTab === "devices" && <DeviceManagement onGoToSecuritySection={goToSecuritySection} />}
             {activeTab === "account" && <AccountTab onNavigate={onNavigate} notifyError={notifyError} success={success} userEmail={userEmail} />}
         </div>
     );
@@ -266,7 +290,7 @@ function SecurityTab({ notifyError, success, userEmail }: { notifyError: (msg: s
     return (
         <div className="space-y-6">
             {/* Two-Factor Authentication */}
-            <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+            <div id={SECURITY_SECTION_IDS["two-factor"]} className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6 scroll-mt-4">
                 <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-3">
                         <Shield className="w-6 h-6 text-purple-400" />
@@ -411,7 +435,7 @@ function SecurityTab({ notifyError, success, userEmail }: { notifyError: (msg: s
             </div>
 
             {/* Change Password */}
-            <div className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6">
+            <div id={SECURITY_SECTION_IDS["change-password"]} className="bg-slate-800/50 border border-slate-700/50 rounded-2xl p-6 scroll-mt-4">
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                         <Lock className="w-6 h-6 text-purple-400" />

@@ -9,7 +9,6 @@ export interface Device {
     device_name: string;
     last_login: string;
     user_id: string;
-    is_blocked?: boolean;
     isCurrent?: boolean;
 }
 
@@ -81,24 +80,10 @@ export async function getDevices(): Promise<Device[]> {
 }
 
 /**
- * Revoke a device session
+ * Sign a device out (revoke its session). It can sign in again with the master password.
  */
 export async function revokeDevice(deviceId: string): Promise<void> {
     await apiClient.post(`/api/devices/${deviceId}/revoke`, {});
-}
-
-/**
- * Block a device from this account. Also ends its current session.
- */
-export async function blockDevice(deviceId: string): Promise<void> {
-    await apiClient.post(`/api/devices/${deviceId}/block`, {});
-}
-
-/**
- * Lift a block so the device can log in again.
- */
-export async function unblockDevice(deviceId: string): Promise<void> {
-    await apiClient.post(`/api/devices/${deviceId}/unblock`, {});
 }
 
 /**
