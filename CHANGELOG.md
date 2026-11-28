@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.0](https://github.com/USER1043/PasswordPal_Frontend/compare/passwordpal-v0.6.0...passwordpal-v0.7.0) (2026-11-28)
+
+
+### Features
+
+* **devices:** sign-out only, and point to what keeps people out: change the master password and turn on two-factor ([#58](https://github.com/USER1043/PasswordPal_Frontend/pull/58)) ([09217ce](https://github.com/USER1043/PasswordPal_Frontend/commit/09217ce463d4614f500616d08f70e3034259e783))
+* **login:** two-factor step improvements: a 'trust this device' option, a message when the 5-minute step expires, and a clear error for a reused code ([#52](https://github.com/USER1043/PasswordPal_Frontend/pull/52)) ([dc80712](https://github.com/USER1043/PasswordPal_Frontend/commit/dc80712aa179a050a866abf75670580136381d49))
+* **security:** check passwords for breaches automatically ([#57](https://github.com/USER1043/PasswordPal_Frontend/pull/57)) ([901401b](https://github.com/USER1043/PasswordPal_Frontend/commit/901401b9f98345092ed87407e33932c606f9b856))
+* **vault:** local-first vault reads and pull-then-push sync ([#56](https://github.com/USER1043/PasswordPal_Frontend/pull/56)) ([6c9e619](https://github.com/USER1043/PasswordPal_Frontend/commit/6c9e61918ffc33724ca9fd01237a75d97bbdfcd2))
+
 ## [0.6.0](https://github.com/USER1043/PasswordPal_Frontend/compare/passwordpal-v0.5.0...passwordpal-v0.6.0) (2026-10-04)
 
 
