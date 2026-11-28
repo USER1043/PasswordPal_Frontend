@@ -1,7 +1,7 @@
 // ============================================================================
 // SecurityDashboardPage - Real vault analysis (strength, reuse, age, breach)
 // ============================================================================
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
     Shield, AlertTriangle, CheckCircle, XCircle,
     Loader2, RefreshCw, Lock, Eye,
@@ -56,6 +56,9 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
     const [breachProgress, setBreachProgress] = useState(0);
     const { error: notifyError, success: notifySuccess, warning: notifyWarning } = useNotification();
     const [isOffline, setIsOffline] = useState(false);
+    // Breach results by record id, kept across re-analysis. Only applied while the
+    // password is still the one that was checked.
+    const breachResults = useRef(new Map<string, { password: string; breached: boolean; count: number }>());
 
     const analyzeVault = useCallback((items: DecryptedVaultRecord[]): PasswordAnalysis[] => {
         // Count password occurrences for reuse detection
@@ -86,8 +89,12 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
                 strengthScore: score,
                 isReused,
                 isOld,
-                breached: false,
-                breachCount: 0,
+                ...(() => {
+                    const r = breachResults.current.get(item.id);
+                    return r && r.password === pwd
+                        ? { breached: r.breached, breachCount: r.count }
+                        : { breached: false, breachCount: 0 };
+                })(),
                 updatedAt: new Date().toISOString(),
             };
         });
@@ -99,16 +106,17 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
             const reachable = await isServerReachable();
             setIsOffline(!reachable);
             
-            const items = await vaultService.fetchVault();
-            const analyzed = analyzeVault(items);
-            setAnalyses(analyzed);
+            // Analyse local data straight away; a background refresh fires 'vault-updated'
+            const items = await vaultService.fetchVaultLocal();
+            setAnalyses(analyzeVault(items));
+            if (reachable) {
+                vaultService.refreshVaultFromServer().catch((e) => console.error("Background refresh failed:", e));
+            }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } catch (err: any) {
             console.error("Failed to load vault for analysis:", err);
             // Only notify error if we're actually online and it failed.
-            // If we're offline, fetchVault falls back to local Rust db which should work,
-            // but if it still throws, we should surface it. However, we already have an 
-            // `isOffline` early return check in the UI, so this is just a safety net.
+            // fetchVaultLocal reads SQLite and should not throw; this is a safety net.
             const isReachable = await isServerReachable();
             if (isReachable) {
                 notifyError("Failed to load vault data for security analysis");
@@ -122,13 +130,27 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
         loadAndAnalyze();
     }, [loadAndAnalyze]);
 
+    // Re-analyse from local SQLite (no network) when a sync or server pull finishes
+    useEffect(() => {
+        const reanalyze = async () => {
+            const items = await vaultService.fetchVaultLocal();
+            setAnalyses(analyzeVault(items));
+        };
+        window.addEventListener("sync-complete", reanalyze);
+        window.addEventListener("vault-updated", reanalyze);
+        return () => {
+            window.removeEventListener("sync-complete", reanalyze);
+            window.removeEventListener("vault-updated", reanalyze);
+        };
+    }, [analyzeVault]);
+
     const runBreachCheck = async () => {
         setBreachChecking(true);
         setBreachProgress(0);
 
-        let items: Awaited<ReturnType<typeof vaultService.fetchVault>>;
+        let items: Awaited<ReturnType<typeof vaultService.fetchVaultLocal>>;
         try {
-            items = await vaultService.fetchVault();
+            items = await vaultService.fetchVaultLocal();
         } catch {
             notifyError("Failed to load vault for breach check.");
             setBreachChecking(false);
@@ -141,7 +163,6 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
             return;
         }
 
-        const updated = [...analyses];
         let failCount = 0;
 
         for (let i = 0; i < items.length; i++) {
@@ -150,10 +171,7 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
                 if (!pwd) continue;
 
                 const result = await breachService.checkPasswordBreach(pwd);
-                const idx = updated.findIndex((a) => a.id === items[i].id);
-                if (idx !== -1) {
-                    updated[idx] = { ...updated[idx], breached: result.breached, breachCount: result.count };
-                }
+                breachResults.current.set(items[i].id, { password: pwd, breached: result.breached, count: result.count });
             } catch {
                 failCount++;
             }
@@ -162,6 +180,7 @@ export default function SecurityDashboardPage({ onNavigate }: SecurityDashboardP
             await new Promise((r) => setTimeout(r, 200));
         }
 
+        const updated = analyzeVault(items);
         setAnalyses(updated);
         setBreachChecking(false);
 

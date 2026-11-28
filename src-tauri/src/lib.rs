@@ -24,8 +24,6 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            commands::entry::encrypt_entry,
-            commands::entry::decrypt_entry,
             commands::vault::lock_vault,
             commands::auth::change_password_optimization,
             commands::auth::register_vault,
@@ -38,6 +36,7 @@ pub fn run() {
             db::fetch_vault_local,
             db::mark_deleted_local,
             db::get_pending_sync_queue,
+            db::decrypt_conflict_entries,
             db::mark_synced_local,
             db::cache_auth_params,
             db::get_cached_auth_params,

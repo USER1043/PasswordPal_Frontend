@@ -18,7 +18,7 @@ import AppLayout from "./components/AppLayout";
 import UnlockScreen from "./components/UnlockScreen";
 import { SESSION_REVOKED_EVENT, wipe_sensitive_data } from "./api/axiosClient";
 import { authService } from "./services/authService";
-import { syncOfflineVault } from "./services/vaultService";
+import { refreshVaultFromServer } from "./services/vaultService";
 import { isServerReachable } from "./services/networkProbe";
 
 const AUTO_LOCK_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
@@ -50,11 +50,11 @@ function App() {
       } else {
         if (wasOffline) {
           wasOffline = false;
-          console.log("[Sync] Reconnected - triggering offline vault sync");
-          // The critical fix: By invoking syncOfflineVault() FIRST, it synchronously emits 
-          // the 'sync-start' event before we emit 'network-status'. This allows React to 
-          // seamlessly batch the state transitions and completely eliminates the "Cloud Synced" flicker.
-          syncOfflineVault().catch((e: unknown) => console.error("Auto-sync failed:", e));
+          console.log("[Sync] Reconnected - pulling server changes, then pushing offline changes");
+          // refreshVaultFromServer() fires 'sync-start' before its first await, so it lands
+          // synchronously before we emit 'network-status'. This lets React batch the state
+          // transitions and avoids a "Cloud Synced" flicker.
+          refreshVaultFromServer().catch((e: unknown) => console.error("Auto-sync failed:", e));
         }
         window.dispatchEvent(new CustomEvent('network-status', { detail: true }));
       }

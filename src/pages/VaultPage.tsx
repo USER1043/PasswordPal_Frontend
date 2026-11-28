@@ -60,11 +60,13 @@ export default function VaultPage({ onNavigate, showAddModal, setShowAddModal }:
   const notifyErrorRef = useRef(notifyError);
   notifyErrorRef.current = notifyError;
 
+  // Show local data straight away, then refresh from the server in the background
   const loadVault = useCallback(async () => {
     setLoading(true);
     try {
-      const items = await vaultService.fetchVault();
+      const items = await vaultService.fetchVaultLocal();
       setPasswords(items.map(toPasswordData));
+      vaultService.refreshVaultFromServer().catch((e) => console.error("Background refresh failed:", e));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (err: any) {
       console.error("Failed to load vault:", err);
@@ -80,6 +82,20 @@ export default function VaultPage({ onNavigate, showAddModal, setShowAddModal }:
   useEffect(() => {
     loadVault();
   }, [loadVault]);
+
+  // Re-read local SQLite (no network) whenever a sync or server pull finishes
+  useEffect(() => {
+    const reloadLocal = async () => {
+      const items = await vaultService.fetchVaultLocal();
+      setPasswords(items.map(toPasswordData));
+    };
+    window.addEventListener("sync-complete", reloadLocal);
+    window.addEventListener("vault-updated", reloadLocal);
+    return () => {
+      window.removeEventListener("sync-complete", reloadLocal);
+      window.removeEventListener("vault-updated", reloadLocal);
+    };
+  }, []);
 
   // Derive folders and usernames dynamically from actual data
   const folderNames = [...new Set(passwords.map((p) => p.folder).filter(Boolean))] as string[];

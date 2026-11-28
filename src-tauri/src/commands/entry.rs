@@ -1,3 +1,6 @@
+//! Entry encryption used inside Rust only (SQLite reads/writes, conflict display).
+//! Not exposed over IPC.
+
 use crate::models::VaultEntry;
 use crate::state::VaultState;
 use aes_gcm::{
@@ -6,17 +9,6 @@ use aes_gcm::{
 };
 use base64::{engine::general_purpose, Engine as _};
 use rand_core::{OsRng, TryRngCore};
-use std::sync::Mutex;
-use tauri::State;
-
-#[tauri::command]
-pub fn encrypt_entry(
-    state: State<'_, Mutex<VaultState>>,
-    entry: VaultEntry,
-) -> Result<String, String> {
-    let st = state.lock().map_err(|_| "VaultState corrupted")?;
-    encrypt_entry_logic(&st, &entry)
-}
 
 pub fn encrypt_entry_logic(st: &VaultState, entry: &VaultEntry) -> Result<String, String> {
     if !st.is_unlocked() {
@@ -56,15 +48,6 @@ pub fn encrypt_entry_logic(st: &VaultState, entry: &VaultEntry) -> Result<String
 
     // Return the final result as a Base64-encoded string.
     Ok(general_purpose::STANDARD.encode(out))
-}
-
-#[tauri::command]
-pub fn decrypt_entry(
-    state: State<'_, Mutex<VaultState>>,
-    blob_b64: String,
-) -> Result<VaultEntry, String> {
-    let st = state.lock().map_err(|_| "VaultState corrupted")?;
-    decrypt_entry_logic(&st, &blob_b64)
 }
 
 pub fn decrypt_entry_logic(st: &VaultState, blob_b64: &str) -> Result<VaultEntry, String> {

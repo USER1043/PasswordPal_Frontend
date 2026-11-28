@@ -200,13 +200,16 @@ pub fn fetch_vault_local(
     user_id: String,
 ) -> Result<Vec<VaultRecord>, String> {
     let st = vault_state.lock().map_err(|_| "VaultState corrupted")?;
+    if !st.is_unlocked() {
+        return Err("Vault is locked".into());
+    }
 
     let conn = db_state.conn.lock().map_err(|_| "DbState corrupted")?;
     let mut stmt = conn
         .prepare(
             "SELECT id, encrypted_data, nonce, version, sync_status, record_type 
          FROM local_vault 
-         WHERE user_id = ?1 AND sync_status != 'pending_delete'",
+         WHERE LOWER(user_id) = LOWER(?1) AND sync_status != 'pending_delete'",
         )
         .map_err(|e| e.to_string())?;
 
@@ -274,6 +277,48 @@ pub fn mark_deleted_local(
     Ok(())
 }
 
+/// Both sides of a sync conflict, decrypted for the conflict dialog.
+#[derive(Serialize, Debug, Clone)]
+pub struct ConflictEntries {
+    pub local: VaultEntry,
+    pub server: VaultEntry,
+}
+
+/// Decrypts a conflicting record for display. The local side is read from
+/// SQLite by id (it must still have unsynced changes), so the frontend never
+/// handles local ciphertext. Replaces the general-purpose decrypt_entry IPC.
+#[command]
+pub fn decrypt_conflict_entries(
+    db_state: State<'_, DbState>,
+    vault_state: State<'_, Mutex<VaultState>>,
+    id: String,
+    server_encrypted_data: String,
+    server_nonce: String,
+) -> Result<ConflictEntries, String> {
+    let st = vault_state.lock().map_err(|_| "VaultState corrupted")?;
+    if !st.is_unlocked() {
+        return Err("Vault is locked".into());
+    }
+
+    let conn = db_state.conn.lock().map_err(|_| "DbState corrupted")?;
+    let (local_enc, local_nonce): (String, String) = conn
+        .query_row(
+            "SELECT encrypted_data, nonce FROM local_vault WHERE id = ?1 AND sync_status != 'synced'",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| "No unsynced local record with this id")?;
+
+    let local =
+        crate::commands::entry::decrypt_entry_logic(&st, &combine_blob(&local_nonce, &local_enc)?)?;
+    let server = crate::commands::entry::decrypt_entry_logic(
+        &st,
+        &combine_blob(&server_nonce, &server_encrypted_data)?,
+    )?;
+
+    Ok(ConflictEntries { local, server })
+}
+
 #[command]
 pub fn get_pending_sync_queue(
     state: State<'_, DbState>,
@@ -284,7 +329,7 @@ pub fn get_pending_sync_queue(
         .prepare(
             "SELECT id, encrypted_data, nonce, version, sync_status, record_type 
          FROM local_vault 
-         WHERE user_id = ?1 AND sync_status != 'synced'",
+         WHERE LOWER(user_id) = LOWER(?1) AND sync_status != 'synced'",
         )
         .map_err(|e| e.to_string())?;
 
