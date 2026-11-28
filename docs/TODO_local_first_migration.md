@@ -1,6 +1,6 @@
 # TODO: Local-First Migration Plan
 
-> **Status:** partly done. Local writes already go to SQLite first and sync runs in the background, but `fetchVault()` still syncs and downloads before reading, and `encrypt_entry`/`decrypt_entry` are still exposed. See [ROADMAP.md](ROADMAP.md) for the related open items.
+> **Status:** done. The vault and security pages read SQLite first and refresh from the server in the background, reconnecting pulls then pushes, and `encrypt_entry`/`decrypt_entry` are no longer exposed over IPC (conflicts use `decrypt_conflict_entries`). `fetchVault()` still syncs before reading, on purpose, for the vault export.
 
 This document outlines the architectural plan for migrating PasswordPal to a **Local-First (Offline-First)** model on a future dedicated branch.
 
@@ -25,9 +25,9 @@ This document outlines the architectural plan for migrating PasswordPal to a **L
 
 ## Planned Implementation Steps
 
-- [ ] Create a new branch: `feature/local-first-migration`
-- [ ] Refactor `fetchVault()` in `vaultService.ts` to return `fetch_vault_local` immediately and trigger `syncOfflineVault()` asynchronously.
-- [ ] Refactor `pullChanges()` in `syncService.ts` to push server records directly to `upsert_local_vault_record`.
-- [ ] Refactor `pushChange()` in `syncService.ts` to transmit pre-encrypted queue items directly without invoking `encrypt_entry`.
-- [ ] Remove `encrypt_entry` and `decrypt_entry` from `lib.rs` (`generate_handler![]`).
-- [ ] Add network state listener (`window.addEventListener('online')`) to trigger background sync automatically on reconnect.
+- [x] Create a new branch: `feature/local-first-vault`
+- [x] Read `fetch_vault_local` immediately (`fetchVaultLocal()`) and refresh in the background (`refreshVaultFromServer()`).
+- [x] Pull server records straight into `upsert_local_vault_record`, skipping records with unsynced local edits. (`syncService.ts` was unused and is removed.)
+- [x] Push pre-encrypted queue items directly without invoking `encrypt_entry`.
+- [x] Remove `encrypt_entry` and `decrypt_entry` from `lib.rs` (`generate_handler![]`).
+- [x] Pull and push automatically on reconnect (the 10-second reachability check in `App.tsx`).

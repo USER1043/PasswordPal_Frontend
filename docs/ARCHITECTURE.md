@@ -38,7 +38,7 @@ flowchart LR
 | `models.rs` | Shared types, e.g. `VaultEntry` |
 | `db.rs` | SQLite access and its commands |
 | `commands/auth.rs` | Register, login, derive auth hash, change password, recovery |
-| `commands/entry.rs` | `encrypt_entry` / `decrypt_entry` (AES-256-GCM) |
+| `commands/entry.rs` | Entry encryption (AES-256-GCM), used inside Rust only |
 | `commands/vault.rs` | `lock_vault` |
 | `lib.rs` | Registers commands and opens the database |
 
@@ -49,9 +49,9 @@ flowchart LR
 | `register_vault`, `login_vault`, `derive_auth_hash` | Key derivation for registration, login and re-authentication |
 | `change_password_optimization` | Re-wrap the vault key under a new password (the vault data is untouched) |
 | `recover_vault`, `recovery_public_key_command`, `sign_recovery_request_command` | Recovery key handling and the signature sent to `/auth/recover` |
-| `encrypt_entry`, `decrypt_entry` | Entry encryption (used for conflict display) |
 | `lock_vault` | Wipe the key from memory |
 | `upsert_local_vault_record`, `fetch_vault_local`, `mark_deleted_local`, `mark_synced_local`, `get_pending_sync_queue` | Local vault rows and the pending-sync queue |
+| `decrypt_conflict_entries` | Decrypt both sides of a sync conflict for the conflict dialog |
 | `cache_auth_params`, `get_cached_auth_params`, `clear_local_auth_cache` | Cached login material for offline login |
 | `get_local_identity` | Stable per-install device id and name |
 

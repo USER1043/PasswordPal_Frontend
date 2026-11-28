@@ -31,7 +31,8 @@ export interface SyncQueueItem {
 }
 
 function getActiveUserEmail(): string {
-    return localStorage.getItem("active_user") || "unknown";
+    // Lowercased so "User@x.com" and "user@x.com" share one local vault
+    return (localStorage.getItem("active_user") || "unknown").trim().toLowerCase();
 }
 
 export let isSyncing = false;
@@ -108,27 +109,15 @@ export async function syncOfflineVault(): Promise<void> {
                         const serverRes = await apiClient.get(`/api/vault/${item.id}`);
                         const serverRecord = serverRes.data.item || serverRes.data.data || serverRes.data;
 
-                        // 2. Decode local encrypted data
-                        const nonceBytes = Uint8Array.from(atob(item.nonce), c => c.charCodeAt(0));
-                        const cipherBytes = Uint8Array.from(atob(item.encrypted_data), c => c.charCodeAt(0));
-                        const combined = new Uint8Array(nonceBytes.length + cipherBytes.length);
-                        combined.set(nonceBytes);
-                        combined.set(cipherBytes, nonceBytes.length);
-                        const combinedB64 = btoa(String.fromCharCode(...combined));
-
-                        // Decrypt local entry
-                        const localEntry = await invoke<VaultEntry>("decrypt_entry", { blobB64: combinedB64 });
-
-                        // 3. Decode server encrypted data
-                        const serverNonceBytes = Uint8Array.from(atob(serverRecord.nonce), c => c.charCodeAt(0));
-                        const serverCipherBytes = Uint8Array.from(atob(serverRecord.encrypted_data), c => c.charCodeAt(0));
-                        const serverCombined = new Uint8Array(serverNonceBytes.length + serverCipherBytes.length);
-                        serverCombined.set(serverNonceBytes);
-                        serverCombined.set(serverCipherBytes, serverNonceBytes.length);
-                        const serverCombinedB64 = btoa(String.fromCharCode(...serverCombined));
-
-                        // Decrypt server entry
-                        const serverEntry = await invoke<VaultEntry>("decrypt_entry", { blobB64: serverCombinedB64 });
+                        // 2. Decrypt both sides in Rust (the local copy is read from SQLite by id)
+                        const { local: localEntry, server: serverEntry } = await invoke<{ local: VaultEntry; server: VaultEntry }>(
+                            "decrypt_conflict_entries",
+                            {
+                                id: item.id,
+                                serverEncryptedData: serverRecord.encrypted_data,
+                                serverNonce: serverRecord.nonce,
+                            }
+                        );
 
                         // 4. Pause the sync and wait for manual user resolution via ConflictContext overlay
                         const choice = await new Promise<'local' | 'server'>((resolve) => {
@@ -157,12 +146,13 @@ export async function syncOfflineVault(): Promise<void> {
                             const resolved = await apiClient.post("/api/vault", localPayload);
                             const newVersion: number = resolved.data?.item?.version ?? serverRecord.version + 1;
 
-                            // Update local DB to reflect the new version
+                            // Update local DB to reflect the new version (same ciphertext the server now holds)
                             await invoke("upsert_local_vault_record", {
                                 payload: {
                                     id: item.id,
                                     user_id: userId,
-                                    entry: localEntry,
+                                    encrypted_data: item.encrypted_data,
+                                    nonce: item.nonce,
                                     version: newVersion,
                                     sync_status: "synced",
                                     record_type: item.record_type
@@ -195,54 +185,100 @@ export async function syncOfflineVault(): Promise<void> {
 }
 
 /**
- * Fetch all records representing the user's vault safely.
- * Rust extracts the vault, natively decrypts using the Master Key, and bridges plaintext models to React.
+ * Downloads the server's vault into local SQLite.
+ * Records with unsynced local edits are skipped so a pull never overwrites them.
  */
-export async function fetchVault(): Promise<DecryptedVaultRecord[]> {
-    const userId = getActiveUserEmail();
+async function pullServerRecords(userId: string): Promise<void> {
+    const pendingItems: SyncQueueItem[] = await invoke("get_pending_sync_queue", { userId });
+    const pendingIds = new Set(pendingItems.map((item) => item.id));
 
-    try {
-        await syncOfflineVault();
-        const response = await apiClient.get("/api/vault");
-        const serverRecords = response.data.items || response.data.data || response.data;
+    const response = await apiClient.get("/api/vault");
+    const serverRecords = response.data.items || response.data.data || response.data;
+    if (!Array.isArray(serverRecords)) return;
 
-        // Persist synced records sequentially down to Rust
-        for (const record of serverRecords) {
-            if (record.is_deleted) {
-                await invoke("mark_deleted_local", { id: record.id, hardDelete: true });
-                continue;
+    for (const record of serverRecords) {
+        if (pendingIds.has(record.id)) continue;
+
+        if (record.is_deleted) {
+            await invoke("mark_deleted_local", { id: record.id, hardDelete: true });
+            continue;
+        }
+
+        // Push synced items down to Rust local vault to bypass React crypto
+        await invoke("upsert_local_vault_record", {
+            payload: {
+                id: record.id,
+                user_id: userId,
+                encrypted_data: record.encrypted_data,
+                nonce: record.nonce,
+                version: record.version,
+                sync_status: "synced",
+                record_type: record.record_type || 'credential'
             }
-
-            // Push synced items down to Rust local vault to bypass React crypto
-            await invoke("upsert_local_vault_record", {
-                payload: {
-                    id: record.id,
-                    user_id: userId,
-                    encrypted_data: record.encrypted_data,
-                    nonce: record.nonce,
-                    version: record.version,
-                    sync_status: "synced",
-                    record_type: record.record_type || 'credential'
-                }
-            });
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } catch (err: any) {
-        if (err.message === "Network Error" || err.code === "ERR_NETWORK" || !err.response || err.response?.status === 503) {
-            console.warn("Offline mode: Fetching natively from Rust local_vault.");
-        } else {
-            console.error("fetchVault backend error:", err);
-            // Don't throw if we can still try to return local Rust data
-        }
+        });
     }
+}
 
+function isOfflineError(err: unknown): boolean {
+    const e = err as { message?: string; code?: string; response?: { status?: number } };
+    return e.message === "Network Error" || e.code === "ERR_NETWORK" || !e.response || e.response?.status === 503;
+}
+
+/**
+ * Reads the decrypted vault from local SQLite only. No network.
+ */
+export async function fetchVaultLocal(): Promise<DecryptedVaultRecord[]> {
     try {
-        // Call Rust to retrieve the completely clean, decrypted list from local_vault
-        return await invoke("fetch_vault_local", { userId });
+        return await invoke("fetch_vault_local", { userId: getActiveUserEmail() });
     } catch (e) {
         console.error("Failed to fetch from local Rust DB:", e);
         return [];
     }
+}
+
+/**
+ * Pulls the server's vault into SQLite, then pushes pending local changes.
+ * Pulling first means a conflict dialog during the push never delays other
+ * devices' changes; the pull skips records with unsynced local edits, so it
+ * cannot overwrite them. Fires 'vault-updated' after a successful pull so
+ * pages can re-read local data.
+ */
+export async function refreshVaultFromServer(): Promise<void> {
+    if (!localStorage.getItem("active_user")) return; // nobody signed in
+    const userId = getActiveUserEmail();
+
+    // Fired before the first await so the status indicator switches to "syncing"
+    // in the same tick (App.tsx relies on this to avoid a "Cloud Synced" flicker).
+    // syncOfflineVault() fires the matching 'sync-complete' when the push ends.
+    window.dispatchEvent(new Event('sync-start'));
+
+    try {
+        await pullServerRecords(userId);
+        window.dispatchEvent(new Event('vault-updated'));
+    } catch (err: unknown) {
+        if (isOfflineError(err)) {
+            console.warn("Offline mode: skipping server pull.");
+        } else {
+            console.error("Vault pull error:", err);
+        }
+    }
+
+    // Push even if the pull failed; syncOfflineVault checks reachability itself
+    try {
+        await syncOfflineVault();
+    } catch (err: unknown) {
+        console.error("Vault push error:", err);
+    }
+}
+
+/**
+ * Fetch all records representing the user's vault, after syncing with the server.
+ * Use this when the caller needs up-to-date data (the vault export).
+ * For instant UI, use fetchVaultLocal() plus refreshVaultFromServer().
+ */
+export async function fetchVault(): Promise<DecryptedVaultRecord[]> {
+    await refreshVaultFromServer();
+    return fetchVaultLocal();
 }
 
 /**

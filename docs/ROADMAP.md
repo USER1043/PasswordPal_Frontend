@@ -62,7 +62,7 @@ Spread across the UI, and easy to take one component at a time:
 
 ## Cleanup 🟢
 
-- Unused: `src/utils/crypto.ts` (stubs), `src/services/syncService.ts`, `src/App.css`, `public/tauri.svg`, and the `axios` dependency (the client is a custom Tauri fetch wrapper).
+- Unused: `src/utils/crypto.ts` (stubs), `src/App.css`, `public/tauri.svg`, and the `axios` dependency (the client is a custom Tauri fetch wrapper).
 - `src/tests/Placeholder.test.ts` asserts nothing.
 - Duplicate helpers: date formatting in three files, and two different password-strength scorers (`SecurityDashboardPage`, `PasswordGeneratorPage`).
 - Generator: `array[i] % charset.length` has slight modulo bias, a selected character class is not guaranteed to appear, and the "select at least one type" message is stored in the password field.
