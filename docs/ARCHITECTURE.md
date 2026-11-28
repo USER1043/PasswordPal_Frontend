@@ -122,7 +122,7 @@ sequenceDiagram
     end
 ```
 
-Reading the vault (`fetchVault`) pushes pending changes, pulls the whole vault with `GET /api/vault`, upserts each record locally, and then decrypts from SQLite. The backend also offers a delta endpoint (`/api/vault/sync`) that the app does not use yet (see [ROADMAP.md](ROADMAP.md)).
+Reading the vault is local-first. The vault page and the Security Dashboard show `fetchVaultLocal()` straight away (decrypted from SQLite, no network) and call `refreshVaultFromServer()` in the background. That pulls the whole vault with `GET /api/vault` into SQLite, skipping records that have unsynced local edits so a pull never overwrites them, and then pushes pending changes (`syncOfflineVault()`, above). Pulling first means a conflict dialog during the push doesn't hold back other devices' changes. Pages re-read local data when `vault-updated` or `sync-complete` fires. Reconnecting after being offline runs the same refresh. `fetchVault()` waits for the refresh before reading and is only used where the data must be current (the vault export). The backend also offers a delta endpoint (`/api/vault/sync`) that the app does not use yet (see [ROADMAP.md](ROADMAP.md)).
 
 ### Connectivity
 
